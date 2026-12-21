@@ -17,7 +17,7 @@ Deltas relevantes desde o plano original:
 
 - **15 migrations** (eram 9), incluindo SQL customizado (trigger `wallets_balance_guard`, fixes de audit, moderação por IA) — o maior risco de produção atual é drift/SQL quebrado em migration.
 - **29 env vars** no `.env.example` (25 obrigatórias validadas em `src/common/config/env.validation.ts` com `skipMissingProperties: false` — o app morre no bootstrap se faltar qualquer uma).
-- Dockerfile já roda `prisma migrate deploy` no boot (CMD com `DATABASE_MIGRATE_URL` fallback para `DATABASE_URL`) — commit `08e7bbb`.
+- Dockerfile já roda `prisma migrate deploy` no boot (CMD com `DATABASE_URL`) — commit `08e7bbb`.
 - Prisma 7 com driver adapter (`@prisma/adapter-pg`) — conexão com o banco é **lazy** (o app sobe sem Postgres; DB só é tocado na primeira query de repositório). Redis idem: ioredis com `maxRetriesPerRequest: null` conecta em background e só loga `warn` se estiver fora.
 - `/health` é **shallow** (liveness, não toca DB/Redis) mas é **throttled** (60/min) e o `ThrottlerGuard` global usa `ThrottlerStorageRedisService` → qualquer request (até `/health`) depende de Redis real. Com `NODE_ENV=development` o guard nem é registrado.
 - **Nenhuma integração externa é contatada no bootstrap** (Efí, Gradium, R2, Resend, Gemini são lazy) → smoke test funciona com envs dummy, exigindo apenas formatos válidos: `ENCRYPTION_KEY` = 64 hex, `JWT_SECRET` ≥ 32 chars, `EFI_CERTIFICATE_BASE64` = base64, URLs `http://localhost` são aceitas (sem TLD).
