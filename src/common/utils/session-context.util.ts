@@ -134,9 +134,15 @@ export function getSessionRequestContext(
   request: Pick<Request, 'ip' | 'headers'>,
 ): SessionRequestContext {
   const userAgent = request.headers['user-agent'];
+  const clientIpHeader = request.headers['x-client-ip'];
+  const clientIp =
+    typeof clientIpHeader === 'string' ? normalizeIp(clientIpHeader) : null;
+  // O SSR do site (Vercel) repassa o IP real do navegador em X-Client-IP.
+  const ip =
+    clientIp && !isPrivateIp(clientIp) ? clientIp : normalizeIp(request.ip);
 
   return {
-    ip: normalizeIp(request.ip),
+    ip,
     userAgent: typeof userAgent === 'string' ? userAgent : null,
   };
 }

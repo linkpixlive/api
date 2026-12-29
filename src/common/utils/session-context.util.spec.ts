@@ -155,5 +155,35 @@ describe('session-context.util', () => {
         userAgent: null,
       });
     });
+
+    it('prioriza X-Client-IP público repassado pelo SSR', () => {
+      expect(
+        getSessionRequestContext({
+          ip: '::1',
+          headers: {
+            'x-client-ip': '203.0.113.10',
+            'user-agent': 'Mozilla/5.0 Chrome/120',
+          },
+        }),
+      ).toEqual({
+        ip: '203.0.113.10',
+        userAgent: 'Mozilla/5.0 Chrome/120',
+      });
+    });
+
+    it('ignora X-Client-IP privado ou inválido e usa request.ip', () => {
+      expect(
+        getSessionRequestContext({
+          ip: '198.51.100.20',
+          headers: { 'x-client-ip': '::1' },
+        }).ip,
+      ).toBe('198.51.100.20');
+      expect(
+        getSessionRequestContext({
+          ip: '198.51.100.20',
+          headers: { 'x-client-ip': 'não-é-ip' },
+        }).ip,
+      ).toBe('198.51.100.20');
+    });
   });
 });

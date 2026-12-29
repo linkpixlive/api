@@ -211,9 +211,14 @@ interface StoredSession {
 
 ## Configuração de deploy
 
-- Definir `TRUST_PROXY_HOPS` no ambiente de produção com o número real de proxies confiáveis do provedor (ex.: Render = `1`; validar o IP exibido após o deploy). Sem a variável, o comportamento atual é mantido e o IP pode ser o do proxy. Valor acima do real permite spoof de `X-Forwarded-For`.
+- `TRUST_PROXY_HOPS` é opcional: sem a variável o backend usa `trust proxy = 'loopback'` (cobre o proxy local do Render) e o IP/UA reais do navegador chegam pelo SSR do site via headers `X-Client-IP` e `User-Agent`. Definir `TRUST_PROXY_HOPS` só se houver mais saltos de proxy; valor acima do real permite spoof de `X-Forwarded-For`.
 - Nenhuma chave nova de geolocalização (ipwho.is não exige chave). Sem migração de banco.
 - Atualizar `api-schema.d.ts` no frontend depois do backend no ar.
+
+## Ajustes pós-deploy (2026-12-29)
+
+- Aviso da trava de 24h só aparece ao tentar encerrar uma sessão (toast), não fica fixo na seção; botões bloqueados usam `aria-disabled` com cursor `not-allowed`.
+- IP `::1` e dispositivo/localização não identificados: login/cadastro/OTP rodam no SSR (Vercel), então o frontend repassa `X-Client-IP` e `User-Agent` do navegador; o backend prioriza `X-Client-IP` público e usa `trust proxy = 'loopback'` por padrão. Sessões antigas mantêm os metadados antigos até novo login.
 
 ## Ordem sugerida
 

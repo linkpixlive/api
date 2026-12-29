@@ -23,9 +23,8 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const trustProxyHops = configService.get<number>('TRUST_PROXY_HOPS');
-  if (trustProxyHops !== undefined) {
-    app.set('trust proxy', trustProxyHops);
-  }
+  // Sem TRUST_PROXY_HOPS confia só no proxy local (Render conecta via loopback → req.ip virava ::1).
+  app.set('trust proxy', trustProxyHops ?? 'loopback');
 
   const corsOrigins = configService
     .get<string>('CORS_ORIGIN')
