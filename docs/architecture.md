@@ -25,7 +25,7 @@ Entities (`modules/<m>/entities/`): `@Exclude()` na classe, `@Expose()` por camp
 
 | Contract | Provider | Módulo | Uso |
 |---|---|---|---|
-| `AiContract.moderate` | `GeminiService` | `AiModule` | moderação de doações (veredito na submissão) |
+| `AiContract.moderate` / `AiContract.transcribeAudio` | `GeminiService` | `AiModule` | moderação e transcrição de doações na submissão (fail-open) |
 | `SpeechContract.generateTTS` | `SpeechService` roteia por `voice.provider` (`GradiumService` default, `GoogleService` p/ `google`) | `SpeechModule` | áudio TTS |
 | `StorageContract.upload` | `R2Service` (Cloudflare R2) | `StorageModule` | upload de áudio, imagens e vozes |
 | `GatewayContract` (`generatePix`, `getPixStatus`, `sendPix`, `getSentPixStatus`) | `EfiService` (Efí/Pix, mTLS, token cache) | `GatewayModule` | Pix |

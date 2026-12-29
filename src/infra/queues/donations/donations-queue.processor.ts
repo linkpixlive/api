@@ -77,17 +77,21 @@ export class DonationsQueueProcessor
         donation.userId,
       );
 
-      const ttsKey = await this.generateAndUploadAudio({
-        donation,
-        user,
-        message: donation.message ?? '',
-        speakNameAmount: overlaySettings?.speakNameAmount ?? true,
-        defaultVoiceId: overlaySettings?.defaultNarrator ?? null,
-      });
+      const isRecordedAudio =
+        donation.messageType === 'audio' && Boolean(donation.voiceUrl);
+      const voiceUri = isRecordedAudio
+        ? donation.voiceUrl
+        : await this.generateAndUploadAudio({
+            donation,
+            user,
+            message: donation.message ?? '',
+            speakNameAmount: overlaySettings?.speakNameAmount ?? true,
+            defaultVoiceId: overlaySettings?.defaultNarrator ?? null,
+          });
 
       const updatedDonation = await this.donationsRepository.processDonation({
         donationId: donation.id,
-        voiceUri: ttsKey,
+        voiceUri,
       });
 
       const historyEntity = DonationHistoryEntity.fromDonation(updatedDonation);

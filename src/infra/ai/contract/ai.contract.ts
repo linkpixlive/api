@@ -19,4 +19,8 @@ export interface ModerationVerdict {
 
 export abstract class AiContract {
   abstract moderate(input: AiModerationInput): Promise<ModerationVerdict>;
+  abstract transcribeAudio(
+    audio: Buffer,
+    mimeType: string,
+  ): Promise<string | null>;
 }

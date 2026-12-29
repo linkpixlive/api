@@ -1,6 +1,7 @@
 import { Decimal } from '@prisma/client/runtime/client';
 
 export interface CreateDonationParams {
+  id?: string;
   userId: string;
   name: string;
   amount: Decimal;

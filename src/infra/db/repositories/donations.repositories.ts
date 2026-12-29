@@ -30,7 +30,7 @@ export class DonationsRepository {
         data: {
           status: 'paid',
           approvedAt: new Date(),
-          voiceUrl: voiceUri,
+          ...(voiceUri !== null ? { voiceUrl: voiceUri } : {}),
         },
       });
 

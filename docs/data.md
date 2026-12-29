@@ -18,12 +18,12 @@
 | `Wallet` | 1:1 user; `currentBalance`/`pendingBalance`/`blockedBalance`; `lastTransactionId` (ponteiro do ledger, FK p/ `transactions.id`) |
 | `PixKey` | chave criptografada + `keyHashed` (única por user) + `keyMasked` |
 | `Voice` | catálogo TTS (admin) |
-| `Donation` | `message` único (texto final — moderação na submissão); `transactionId` único; `pix`; status |
+| `Donation` | `message` TEXT (texto final moderado na submissão; transcrição completa ou `"Mensagem de voz"` em doações `messageType = audio`); `voiceUrl` guarda a chave do áudio (TTS ou gravado, mesmo diretório `tts/`); `transactionId` único; `pix`; status |
 | `Withdrawal` | gross/net/fee; `clientKey` (idempotência, único por user); `pixValue` |
 | `Transaction` | ledger append-only; `balanceAfter` derivado da entrada anterior |
 | `ChangePassword` | tokens de reset hasheados com expiração |
 | `GatewayResponse` | auditoria de toda chamada Efí |
-| `DonationSettings` | `maxLength`, mínimos, moderação IA (`aiModeration`, filtros, `customRules`), `defaultVoiceId` |
+| `DonationSettings` | `maxLength`, mínimos (`minAudioAmount`, `minTextAmount`), gravação de voz (`voiceRecordingEnabled`, `maxVoiceDuration` 5–60), moderação IA (`aiModeration`, filtros, `customRules`) |
 | `Widget` | overlay/qrcode; `settings` Json; `token` UUID único |
 
 ### Enums (10)

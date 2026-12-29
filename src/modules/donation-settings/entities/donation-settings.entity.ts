@@ -26,6 +26,14 @@ export class DonationSettingsEntity implements DonationSettings {
   @Transform(({ value }) => Number(value))
   minTextAmount: Decimal;
 
+  @ApiProperty({ example: true })
+  @Expose()
+  voiceRecordingEnabled: boolean;
+
+  @ApiProperty({ example: 60 })
+  @Expose()
+  maxVoiceDuration: number;
+
   @ApiProperty({ example: false })
   @Expose()
   aiModeration: boolean;

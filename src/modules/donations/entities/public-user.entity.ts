@@ -43,6 +43,17 @@ export class PublicUserEntity {
   @Expose()
   maxLength: number;
 
+  @ApiProperty({
+    example: true,
+    description: 'Se doadores podem enviar mensagem de voz gravada',
+  })
+  @Expose()
+  voiceRecordingEnabled: boolean;
+
+  @ApiProperty({ example: 60, minimum: 5, maximum: 60 })
+  @Expose()
+  maxVoiceDuration: number;
+
   constructor(partial: Partial<PublicUserEntity>) {
     Object.assign(this, partial);
   }
