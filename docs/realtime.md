@@ -13,7 +13,7 @@
 | Fila | Job | Produtor |
 |---|---|---|
 | `donations-queue` | `send-donation` | webhook Efí (doação `pending/expired`) e cron de expiração (vencida que a Efí confirma paga). Options próprias: `attempts: 4`, backoff exponencial 30s |
-| email | `send-email` | auth/account (verificação, reset) |
+| email | `send-email` | auth/account (verificação, reset, alerta `new-session` em novo login) |
 
 ## Pipeline `donations-queue` (processor)
 
@@ -46,7 +46,7 @@ Detalhes e decisão em `docs/plans/2026-09-05-donation-expiry-and-retry.md`.
 
 ## email-queue
 
-Templates Handlebars: `src/templates/emails/*.hbs` (`verify-email`, `forgot-password`), copiados na build (assets do `nest-cli.json`) para `dist/templates/emails/` — o processor lê por `__dirname` (a imagem Docker de produção não tem `src/`). Envio via Resend (`RESEND_API_KEY`, `EMAIL_FROM_ADDRESS`): o SDK nunca lança — erro chega em `{error}` e o processor **relança**, então rejeição da API vira retry visível no log (não passa mais despercebida).
+Templates Handlebars: `src/templates/emails/*.hbs` (`verify-email`, `forgot-password`, `new-session`), copiados na build (assets do `nest-cli.json`) para `dist/templates/emails/` — o processor lê por `__dirname` (a imagem Docker de produção não tem `src/`). Envio via Resend (`RESEND_API_KEY`, `EMAIL_FROM_ADDRESS`): o SDK nunca lança — erro chega em `{error}` e o processor **relança**, então rejeição da API vira retry visível no log (não passa mais despercebida).
 
 ## WebSocket (Socket.IO)
 
@@ -55,7 +55,9 @@ Emitir de processors/serviços de domínio — nunca de controllers HTTP. Evento
 | Gateway | Namespace | Auth na conexão | Sala | Emite | Escuta |
 |---|---|---|---|---|---|
 | `OverlayGateway` | `/overlay` | `query.token` validado no DB (widget `overlay` ativo) | `token` | `new_donation`, `skip_alert`, `pause_alerts`, `resume_alerts`, `clear_alerts`, `settings_updated` | `alert_finished`, `heartbeat_pulse` |
-| `DashboardGateway` | `/dashboard` | `handshake.auth.token` com assinatura, expiração, sessão Redis e usuário ativo validados na conexão | `userId` | `queue_sync`, `overlay_status`, `donation:created`, `donation:updated` | — |
+| `DashboardGateway` | `/dashboard` | `handshake.auth.token` com assinatura, expiração, sessão Redis e usuário ativo validados na conexão | `userId` e `session:<sid>` | `queue_sync`, `overlay_status`, `donation:created`, `donation:updated` | — |
+
+- **Revogação de sessão**: `DashboardGateway.disconnectSession(sid)` executa `server.in('session:<sid>').disconnectSockets(true)` (no-op se o servidor não estiver inicializado). `logout`, `killAllSessions` e a revogação individual chamam o método para cada sid removido (best-effort). Cobre a instância única atual; múltiplas réplicas exigiriam adapter Socket.IO/pub-sub.
 
 ## Motor da fila de alertas (`modules/widgets/overlay.service.ts`)
 

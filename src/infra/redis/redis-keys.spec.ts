@@ -33,6 +33,10 @@ describe('RedisKeys', () => {
     expect(RedisKeys.userSessions('user1')).toBe('auth:user_sessions:user1');
   });
 
+  it('chave de geolocalização é por IP', () => {
+    expect(RedisKeys.geoIp('203.0.113.10')).toBe('geo:ip:203.0.113.10');
+  });
+
   it('chaves de troca de email e setup TOTP são por userId', () => {
     expect(RedisKeys.emailChangeVerification('user1')).toBe(
       'email:change:user1',
@@ -64,5 +68,9 @@ describe('REDIS_TTL', () => {
 
   it('pending 2FA (nonce) expira em 5 minutos', () => {
     expect(REDIS_TTL.authPending2fa).toBe(300);
+  });
+
+  it('cache de geolocalização dura 24 horas', () => {
+    expect(REDIS_TTL.geoIp).toBe(86400);
   });
 });

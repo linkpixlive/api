@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory, Reflector } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
@@ -13,15 +14,20 @@ import { GlobalExceptionFilter } from './common/filters/global-exception.filter'
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     rawBody: true,
     bufferLogs: true,
   });
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
   app.enableShutdownHooks();
 
-  const corsOrigins = app
-    .get(ConfigService)
+  const configService = app.get(ConfigService);
+  const trustProxyHops = configService.get<number>('TRUST_PROXY_HOPS');
+  if (trustProxyHops !== undefined) {
+    app.set('trust proxy', trustProxyHops);
+  }
+
+  const corsOrigins = configService
     .get<string>('CORS_ORIGIN')
     ?.split(',')
     .map((origin) => origin.trim())

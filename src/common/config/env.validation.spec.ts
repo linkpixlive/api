@@ -111,6 +111,34 @@ describe('validate (env)', () => {
     ).toThrow(BadRequestException);
   });
 
+  it('aceita TRUST_PROXY_HOPS válido como número', () => {
+    expect(
+      validate({ ...baseConfig(), TRUST_PROXY_HOPS: '2' }).TRUST_PROXY_HOPS,
+    ).toBe(2);
+    expect(
+      validate({ ...baseConfig(), TRUST_PROXY_HOPS: 0 }).TRUST_PROXY_HOPS,
+    ).toBe(0);
+  });
+
+  it('TRUST_PROXY_HOPS é opcional', () => {
+    expect(validate(baseConfig()).TRUST_PROXY_HOPS).toBeUndefined();
+  });
+
+  it('rejeita TRUST_PROXY_HOPS inválido', () => {
+    expect(() =>
+      validate({ ...baseConfig(), TRUST_PROXY_HOPS: 'abc' }),
+    ).toThrow(BadRequestException);
+    expect(() => validate({ ...baseConfig(), TRUST_PROXY_HOPS: -1 })).toThrow(
+      BadRequestException,
+    );
+    expect(() => validate({ ...baseConfig(), TRUST_PROXY_HOPS: 11 })).toThrow(
+      BadRequestException,
+    );
+    expect(() => validate({ ...baseConfig(), TRUST_PROXY_HOPS: 1.5 })).toThrow(
+      BadRequestException,
+    );
+  });
+
   it('rejeita variável obrigatória ausente', () => {
     const incomplete = baseConfig();
     delete incomplete.DATABASE_URL;

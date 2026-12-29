@@ -62,5 +62,8 @@
 | `totpSetupAttempts` | `totp:setup_attempts:<userId>` | 600s | tentativas inválidas no `2fa/enable` (INCR atômico) |
 | `authPending2fa` | `auth:pending_2fa:<nonce>` | 300s | nonce one-shot do login 2FA |
 | `authPending2faAttempts` | `auth:pending_2fa_attempts:<nonce>` | 300s | tentativas inválidas no `login-2fa` (INCR atômico) |
-| `session` | `auth:session:<sid>` | TTL = dias do JWT (definido no login) | sessão revogável |
-| `userSessions` | `auth:user_sessions:<userId>` | acompanha as sessões | set de sids (logout-all) |
+| `session` | `auth:session:<sid>` | TTL = dias do JWT (definido no login) | sessão revogável; JSON `StoredSession` (`userId`, `createdAt`, `ip`, `device`, `location`) — legado é string `userId`, normalizado na leitura |
+| `userSessions` | `auth:user_sessions:<userId>` | acompanha as sessões | set de sids (logout-all / listagem) |
+| `geoIp` | `geo:ip:<ip>` | 86400s | localização aproximada via ipwho.is (cache-aside; só resultados não nulos) |
+
+- Metadados de sessão (IP, dispositivo, localização, horário de login) ficam **só no Redis**, com o TTL da sessão; não há histórico no Postgres. A sessão expira sozinha em até `JWT_EXPIRES_IN_DAYS` dias (20 por padrão) ou é removida ao encerrar/revogar. O `User-Agent` cru nunca é gravado (só o rótulo parseado, ex.: `Chrome no Windows`).
