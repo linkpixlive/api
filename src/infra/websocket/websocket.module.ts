@@ -5,7 +5,7 @@ import { DashboardGateway } from './dashboard.gateway';
 import { OverlayGateway } from './overlay.gateway';
 
 @Module({
-  imports: [forwardRef(() => WidgetsModule), AuthModule],
+  imports: [forwardRef(() => WidgetsModule), forwardRef(() => AuthModule)],
   providers: [OverlayGateway, DashboardGateway],
   exports: [OverlayGateway, DashboardGateway],
 })

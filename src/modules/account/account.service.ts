@@ -29,6 +29,8 @@ import { Enable2faDto } from './dto/enable-2fa.dto';
 import { Setup2faDto } from './dto/setup-2fa.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { AccountEntity } from './entities/account.entity';
+import { AccountSessionsEntity } from './entities/account-sessions.entity';
+import type { RevokeSessionsDto } from '../auth/dto/revoke-sessions.dto';
 
 interface Pending2faSetup {
   encryptedSecret: string;
@@ -48,6 +50,20 @@ export class AccountService {
 
   getSettings(user: AuthenticatedUser) {
     return AccountEntity.fromAuthenticatedUser(user);
+  }
+
+  async listSessions(userId: string, currentSid: string) {
+    const result = await this.authService.listSessions(userId, currentSid);
+    return AccountSessionsEntity.fromResult(result);
+  }
+
+  revokeSession(
+    userId: string,
+    currentSid: string,
+    targetSid: string,
+    dto: RevokeSessionsDto,
+  ) {
+    return this.authService.revokeSession(userId, currentSid, targetSid, dto);
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {

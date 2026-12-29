@@ -12,8 +12,8 @@
 
 | Módulo | Responsabilidade |
 |---|---|
-| `auth` | registro/login (JWT + sessão Redis), verificação por OTP, reset de senha, 2FA, cleanup de contas não verificadas (cron 30min) |
-| `account` | troca de email/senha/nome, desativação, setup/enable/disable de 2FA |
+| `auth` | registro/login (JWT + sessão Redis com metadados de dispositivo/IP/localização), verificação por OTP, reset de senha, 2FA, alerta de novo acesso por e-mail, revogação de sessões (trava 24h + step-up), cleanup de contas não verificadas (cron 30min) |
+| `account` | troca de email/senha/nome, desativação, setup/enable/disable de 2FA, listagem/revogação de sessões ativas (`/account/sessions`) |
 | `profile` | troca de username (cooldown 15 dias; blacklist permanente se verificado, senão 60 dias) |
 | `pix-keys` | CRUD de chaves Pix (criptografadas, dedupe por hash, limite por env) |
 | `wallets` | saldo (disponível/pendente/bloqueado); reconciliação diária 3h |

@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Req,
 } from '@nestjs/common';
 import {
   ApiExtraModels,
@@ -14,9 +15,12 @@ import {
   getSchemaPath,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
 import { CurrentSid } from 'src/common/decorators/current-sid.decorator';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { Public } from 'src/common/decorators/isPublic';
+import { MessageDto } from 'src/common/dto/message.dto';
+import { getSessionRequestContext } from 'src/common/utils/session-context.util';
 import { AuthService } from './auth.service';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { Login2faDto } from './dto/login-2fa.dto';
@@ -25,6 +29,7 @@ import { Pending2faDto } from './dto/pending-2fa.dto';
 import { RegisterInitDto } from './dto/register-init.dto';
 import { RegistrationPendingDto } from './dto/registration-pending.dto';
 import { RegisterAuthDto } from './dto/register-auth.dto';
+import { RevokeSessionsDto } from './dto/revoke-sessions.dto';
 import { ValidateUsernameDto } from './dto/validate-username.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
@@ -96,8 +101,11 @@ export class AuthController {
   @Throttle({
     default: { limit: 3, ttl: 900000 },
   })
-  register(@Body() registerAuthDto: RegisterAuthDto) {
-    return this.authService.register(registerAuthDto);
+  register(@Body() registerAuthDto: RegisterAuthDto, @Req() request: Request) {
+    return this.authService.register(
+      registerAuthDto,
+      getSessionRequestContext(request),
+    );
   }
 
   @Public()
@@ -141,8 +149,11 @@ export class AuthController {
   @Throttle({
     default: { limit: 10, ttl: 300000 },
   })
-  login(@Body() loginAuthDto: LoginAuthDto) {
-    return this.authService.login(loginAuthDto);
+  login(@Body() loginAuthDto: LoginAuthDto, @Req() request: Request) {
+    return this.authService.login(
+      loginAuthDto,
+      getSessionRequestContext(request),
+    );
   }
 
   @Public()
@@ -168,8 +179,11 @@ export class AuthController {
   @Throttle({
     default: { limit: 10, ttl: 300000 },
   })
-  login2fa(@Body() login2faDto: Login2faDto) {
-    return this.authService.login2fa(login2faDto);
+  login2fa(@Body() login2faDto: Login2faDto, @Req() request: Request) {
+    return this.authService.login2fa(
+      login2faDto,
+      getSessionRequestContext(request),
+    );
   }
 
   @Public()
@@ -259,8 +273,11 @@ export class AuthController {
   @Throttle({
     default: { limit: 4, ttl: 900000 },
   })
-  verifyOtp(@Body() verifyOtpDto: VerifyOtpDto) {
-    return this.authService.verifyOtp(verifyOtpDto);
+  verifyOtp(@Body() verifyOtpDto: VerifyOtpDto, @Req() request: Request) {
+    return this.authService.verifyOtp(
+      verifyOtpDto,
+      getSessionRequestContext(request),
+    );
   }
 
   @Get('me')
@@ -284,12 +301,29 @@ export class AuthController {
 
   @Post('logout-all')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Sair de todos os dispositivos' })
+  @ApiOperation({ summary: 'Encerrar todas as outras sessões' })
   @ApiResponse({
     status: 200,
-    description: 'Sessão encerrada em todos os dispositivos.',
+    type: MessageDto,
+    description: 'Outras sessões encerradas; a sessão atual foi mantida.',
   })
-  logoutAll(@CurrentUser() user: AuthenticatedUser, @CurrentSid() sid: string) {
-    return this.authService.logoutAll(user.id, sid);
+  @ApiResponse({ status: 400, description: 'Dados inválidos.' })
+  @ApiResponse({
+    status: 401,
+    description: 'Reautenticação inválida.',
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Sessão atual com menos de 24 horas: gerenciamento de outras sessões indisponível.',
+  })
+  @ApiResponse({ status: 429, description: 'Muitas solicitações.' })
+  @Throttle({ default: { limit: 10, ttl: 300000 } })
+  logoutAll(
+    @CurrentUser() user: AuthenticatedUser,
+    @CurrentSid() sid: string,
+    @Body() dto: RevokeSessionsDto,
+  ) {
+    return this.authService.revokeOtherSessions(user.id, sid, dto);
   }
 }

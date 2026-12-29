@@ -15,6 +15,7 @@ export const RedisKeys = {
     `auth:pending_2fa_attempts:${nonce}`,
   session: (sid: string) => `auth:session:${sid}`,
   userSessions: (userId: string) => `auth:user_sessions:${userId}`,
+  geoIp: (ip: string) => `geo:ip:${ip}`,
 };
 
 export const REDIS_TTL = {
@@ -24,4 +25,5 @@ export const REDIS_TTL = {
   registrationVerified: 900,
   totpSetup: 600,
   authPending2fa: 300,
+  geoIp: 86400,
 } as const;

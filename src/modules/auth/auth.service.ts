@@ -1,8 +1,13 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
+  Inject,
   Injectable,
+  Logger,
+  NotFoundException,
   UnauthorizedException,
+  forwardRef,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -13,23 +18,36 @@ import {
   DUMMY_PASSWORD_HASH,
   MAX_OTP_ATTEMPTS,
   MAX_TOTP_ATTEMPTS,
+  MIN_SESSION_AGE_FOR_REVOKE_MS,
 } from 'src/common/constants/auth.constants';
+import { assertPasswordWithOptionalTotp } from 'src/common/security/step-up.util';
 import {
   decryptData,
   encryptData,
   hashData,
 } from 'src/common/utils/crypto.util';
+import {
+  formatLocation,
+  formatSessionDateTime,
+  isPrivateIp,
+  normalizeIp,
+  parseUserAgent,
+  type SessionRequestContext,
+} from 'src/common/utils/session-context.util';
 import { ChangePasswordRepository } from 'src/infra/db/repositories/change-password.repositories';
 import { UsersRepository } from 'src/infra/db/repositories/users.repositories';
+import { GeoIpContract } from 'src/infra/geoip/contract/geoip.contract';
 import { EmailService } from 'src/infra/queues/email/email.service';
 import { REDIS_TTL, RedisKeys } from 'src/infra/redis/redis-keys';
 import { RedisService } from 'src/infra/redis/redis.service';
+import { DashboardGateway } from 'src/infra/websocket/dashboard.gateway';
 import { ProfileService } from '../profile/profile.service';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { Login2faDto } from './dto/login-2fa.dto';
 import { LoginAuthDto } from './dto/login-auth.dto';
 import { RegisterAuthDto } from './dto/register-auth.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { RevokeSessionsDto } from './dto/revoke-sessions.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { VerificationService } from './verification.service';
 import type { AuthenticatedUser } from './types/authenticated-user';
@@ -48,10 +66,63 @@ interface SessionTokenPayload {
   sid: string;
 }
 
+export interface StoredSession {
+  userId: string;
+  createdAt: string | null;
+  ip: string | null;
+  device: string | null;
+  location: string | null;
+}
+
+export interface SessionListItem {
+  id: string;
+  device: string | null;
+  ip: string | null;
+  location: string | null;
+  createdAt: string | null;
+  isCurrent: boolean;
+}
+
+export interface SessionListResult {
+  sessions: SessionListItem[];
+  canRevokeOthers: boolean;
+  revokeAvailableAt: string | null;
+}
+
 const SESSION_CACHE_TTL_MS = 30_000;
+const REVOKE_TOO_EARLY_MESSAGE =
+  'Por segurança, o gerenciamento de outras sessões fica disponível 24 horas após o login.';
+
+function normalizeStoredSession(raw: unknown): StoredSession | null {
+  if (typeof raw === 'string') {
+    return raw
+      ? {
+          userId: raw,
+          createdAt: null,
+          ip: null,
+          device: null,
+          location: null,
+        }
+      : null;
+  }
+
+  if (!raw || typeof raw !== 'object') return null;
+
+  const session = raw as Record<string, unknown>;
+  if (typeof session.userId !== 'string' || !session.userId) return null;
+
+  return {
+    userId: session.userId,
+    createdAt: typeof session.createdAt === 'string' ? session.createdAt : null,
+    ip: typeof session.ip === 'string' ? session.ip : null,
+    device: typeof session.device === 'string' ? session.device : null,
+    location: typeof session.location === 'string' ? session.location : null,
+  };
+}
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private readonly sessionCache = new Map<
     string,
     { user: AuthenticatedUser; expiresAt: number }
@@ -66,9 +137,15 @@ export class AuthService {
     private configService: ConfigService,
     private profileService: ProfileService,
     private verificationService: VerificationService,
+    private geoIpContract: GeoIpContract,
+    @Inject(forwardRef(() => DashboardGateway))
+    private readonly dashboardGateway: DashboardGateway,
   ) {}
 
-  async register(registerAuthDto: RegisterAuthDto) {
+  async register(
+    registerAuthDto: RegisterAuthDto,
+    context: SessionRequestContext,
+  ) {
     const { name, username, email, password, cpf } = registerAuthDto;
 
     const ticket = await this.redisService.get(
@@ -112,7 +189,7 @@ export class AuthService {
 
     await this.redisService.remove(RedisKeys.registrationVerified(email));
 
-    return await this.createSession(user.id);
+    return await this.createSession(user.id, context);
   }
 
   async registerInit(email: string) {
@@ -131,7 +208,7 @@ export class AuthService {
     return this.profileService.validateUsernameAvailability(username);
   }
 
-  async login(loginAuthDto: LoginAuthDto) {
+  async login(loginAuthDto: LoginAuthDto, context: SessionRequestContext) {
     const { email, password } = loginAuthDto;
 
     const user = await this.usersRepository.findByEmail(email);
@@ -165,10 +242,10 @@ export class AuthService {
       return { requires2fa: true, nonce };
     }
 
-    return await this.createSession(user.id);
+    return await this.createSession(user.id, context, true);
   }
 
-  async login2fa(login2faDto: Login2faDto) {
+  async login2fa(login2faDto: Login2faDto, context: SessionRequestContext) {
     const { email, password, totp, nonce } = login2faDto;
 
     const user = await this.usersRepository.findByEmail(email);
@@ -217,7 +294,7 @@ export class AuthService {
     await this.redisService.remove(RedisKeys.authPending2fa(nonce));
     await this.redisService.remove(RedisKeys.authPending2faAttempts(nonce));
 
-    return await this.createSession(user.id);
+    return await this.createSession(user.id, context, true);
   }
 
   async forgotPassword(forgotPasswordDto: ForgotPasswordDto) {
@@ -281,7 +358,10 @@ export class AuthService {
     return 'Senha alterada com sucesso!';
   }
 
-  async verifyOtp({ otp, email }: VerifyOtpDto) {
+  async verifyOtp(
+    { otp, email }: VerifyOtpDto,
+    context: SessionRequestContext,
+  ) {
     const redisKey = RedisKeys.otpVerification(email);
     const otpData = await this.redisService.get<OtpData>(redisKey);
     const hashedOtp = hashData(otp);
@@ -338,7 +418,7 @@ export class AuthService {
       return { requiresLogin: true };
     }
 
-    return await this.createSession(updatedUser.id);
+    return await this.createSession(updatedUser.id, context, true);
   }
 
   async validateSessionToken(token: string) {
@@ -359,10 +439,12 @@ export class AuthService {
       this.sessionCache.delete(payload.sid);
     }
 
-    const session = await this.redisService.get<string>(
+    const rawSession = await this.redisService.get<unknown>(
       RedisKeys.session(payload.sid),
     );
-    if (session !== payload.sub) throw new UnauthorizedException();
+    const session = normalizeStoredSession(rawSession);
+    if (!session || session.userId !== payload.sub)
+      throw new UnauthorizedException();
 
     const user = await this.usersRepository.findByIdForAuth(payload.sub);
     if (!user?.active) throw new UnauthorizedException();
@@ -380,35 +462,265 @@ export class AuthService {
 
   async logout(sid: string, userId: string) {
     this.sessionCache.delete(sid);
+    this.disconnectSession(sid);
     await Promise.all([
       this.redisService.remove(RedisKeys.session(sid)),
       this.redisService.removeFromList(RedisKeys.userSessions(userId), sid),
     ]);
   }
 
-  async logoutAll(userId: string, currentSid: string) {
-    await this.killAllSessions(userId, currentSid);
+  async listSessions(
+    userId: string,
+    currentSid: string,
+  ): Promise<SessionListResult> {
+    const sids = await this.redisService.getList(
+      RedisKeys.userSessions(userId),
+    );
+
+    const entries = await Promise.all(
+      sids.map(async (sid) => ({
+        sid,
+        session: normalizeStoredSession(
+          await this.redisService.get<unknown>(RedisKeys.session(sid)),
+        ),
+      })),
+    );
+
+    const sessions: SessionListItem[] = [];
+    const staleSids: string[] = [];
+    let currentSession: StoredSession | null = null;
+
+    for (const { sid, session } of entries) {
+      if (!session || session.userId !== userId) {
+        staleSids.push(sid);
+        continue;
+      }
+
+      if (sid === currentSid) currentSession = session;
+
+      sessions.push({
+        id: sid,
+        device: session.device,
+        ip: session.ip,
+        location: session.location,
+        createdAt: session.createdAt,
+        isCurrent: sid === currentSid,
+      });
+    }
+
+    if (staleSids.length) {
+      await Promise.allSettled(
+        staleSids.map((sid) =>
+          this.redisService.removeFromList(RedisKeys.userSessions(userId), sid),
+        ),
+      );
+    }
+
+    sessions.sort((a, b) => {
+      if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+      const aTime = a.createdAt ? Date.parse(a.createdAt) : NaN;
+      const bTime = b.createdAt ? Date.parse(b.createdAt) : NaN;
+      const aValid = !Number.isNaN(aTime);
+      const bValid = !Number.isNaN(bTime);
+      if (aValid !== bValid) return aValid ? -1 : 1;
+      if (aValid && bValid && aTime !== bTime) return bTime - aTime;
+      return a.id.localeCompare(b.id);
+    });
+
+    const { canRevokeOthers, revokeAvailableAt } =
+      this.getRevokeAvailability(currentSession);
+
+    return { sessions, canRevokeOthers, revokeAvailableAt };
   }
 
-  private async createSession(userId: string) {
+  async revokeSession(
+    userId: string,
+    currentSid: string,
+    targetSid: string,
+    dto: RevokeSessionsDto,
+  ) {
+    if (targetSid === currentSid) {
+      throw new BadRequestException(
+        'Use o logout para encerrar a sessão atual.',
+      );
+    }
+
+    await this.assertCanRevokeOthers(currentSid);
+    await this.assertStepUp(userId, dto);
+
+    const target = normalizeStoredSession(
+      await this.redisService.get<unknown>(RedisKeys.session(targetSid)),
+    );
+    if (!target || target.userId !== userId) {
+      throw new NotFoundException('Sessão não encontrada.');
+    }
+
+    this.sessionCache.delete(targetSid);
+    this.disconnectSession(targetSid);
+    await Promise.all([
+      this.redisService.remove(RedisKeys.session(targetSid)),
+      this.redisService.removeFromList(
+        RedisKeys.userSessions(userId),
+        targetSid,
+      ),
+    ]);
+
+    return { message: 'Sessão encerrada com sucesso.' };
+  }
+
+  async revokeOtherSessions(
+    userId: string,
+    currentSid: string,
+    dto: RevokeSessionsDto,
+  ) {
+    await this.assertCanRevokeOthers(currentSid);
+    await this.assertStepUp(userId, dto);
+    await this.killAllSessions(userId, currentSid);
+
+    return { message: 'Outras sessões encerradas com sucesso.' };
+  }
+
+  private async assertCanRevokeOthers(currentSid: string): Promise<void> {
+    const session = normalizeStoredSession(
+      await this.redisService.get<unknown>(RedisKeys.session(currentSid)),
+    );
+    if (!session) throw new UnauthorizedException();
+
+    if (!this.getRevokeAvailability(session).canRevokeOthers) {
+      throw new ForbiddenException(REVOKE_TOO_EARLY_MESSAGE);
+    }
+  }
+
+  private async assertStepUp(
+    userId: string,
+    dto: RevokeSessionsDto,
+  ): Promise<void> {
+    const fresh = await this.usersRepository.findById(userId);
+    if (!fresh) throw new UnauthorizedException();
+    await assertPasswordWithOptionalTotp(fresh, dto.password, dto.totp);
+  }
+
+  private getRevokeAvailability(session: StoredSession | null): {
+    canRevokeOthers: boolean;
+    revokeAvailableAt: string | null;
+  } {
+    if (!session) {
+      return { canRevokeOthers: false, revokeAvailableAt: null };
+    }
+
+    const createdMs = session.createdAt ? Date.parse(session.createdAt) : NaN;
+    if (Number.isNaN(createdMs)) {
+      return { canRevokeOthers: true, revokeAvailableAt: null };
+    }
+
+    const availableAt = createdMs + MIN_SESSION_AGE_FOR_REVOKE_MS;
+    if (Date.now() >= availableAt) {
+      return { canRevokeOthers: true, revokeAvailableAt: null };
+    }
+
+    return {
+      canRevokeOthers: false,
+      revokeAvailableAt: new Date(availableAt).toISOString(),
+    };
+  }
+
+  private async createSession(
+    userId: string,
+    context: SessionRequestContext,
+    notify = false,
+  ) {
     const sid = crypto.randomUUID();
     const days = Number(this.configService.get('JWT_EXPIRES_IN_DAYS'));
     const expiresIn = days * 24 * 60 * 60;
+    const ip = normalizeIp(context.ip);
+    const session: StoredSession = {
+      userId,
+      createdAt: new Date().toISOString(),
+      ip,
+      device: parseUserAgent(context.userAgent),
+      location: await this.enrichContext(ip),
+    };
 
     await Promise.all([
       this.redisService.setWithExpire(
         RedisKeys.session(sid),
         expiresIn,
-        userId,
+        session,
       ),
       this.redisService.addToList(RedisKeys.userSessions(userId), sid),
       this.redisService.setExpire(RedisKeys.userSessions(userId), expiresIn),
     ]);
 
+    if (notify) await this.notifyNewSession(userId, session);
+
     return await this.jwtService.signAsync({
       sub: userId,
       sid,
     });
+  }
+
+  private async enrichContext(ip: string | null): Promise<string | null> {
+    if (!ip || isPrivateIp(ip)) return null;
+
+    const cacheKey = RedisKeys.geoIp(ip);
+
+    try {
+      const cached = await this.redisService.get<unknown>(cacheKey);
+      if (typeof cached === 'string' && cached) return cached;
+
+      const geo = await this.geoIpContract.lookup(ip);
+      const location = formatLocation(geo);
+
+      if (location) {
+        await this.redisService.setWithExpire(
+          cacheKey,
+          REDIS_TTL.geoIp,
+          location,
+        );
+      }
+
+      return location;
+    } catch {
+      return null;
+    }
+  }
+
+  private async notifyNewSession(
+    userId: string,
+    session: StoredSession,
+  ): Promise<void> {
+    try {
+      const user = await this.usersRepository.findById(userId);
+      if (!user) return;
+
+      await this.emailService.sendEmail({
+        to: user.email,
+        subject: 'Novo acesso à sua conta LinkPix',
+        templateName: 'new-session',
+        context: {
+          device: session.device ?? 'Dispositivo não identificado',
+          ip: session.ip ?? 'IP não identificado',
+          location: session.location ?? 'Localização indisponível',
+          dateTime: formatSessionDateTime(session.createdAt ?? new Date()),
+          manageUrl: 'https://linkpix.com.br/conta',
+        },
+        metadata: {},
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Falha ao enfileirar e-mail de novo acesso: ${message}`);
+    }
+  }
+
+  private disconnectSession(sid: string) {
+    try {
+      this.dashboardGateway.disconnectSession(sid);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Falha ao desconectar socket da sessão ${sid}: ${message}`,
+      );
+    }
   }
 
   async killAllSessions(userId: string, exceptSid?: string) {
@@ -418,7 +730,10 @@ export class AuthService {
 
     const sessionsToKill = sessions.filter((sid) => sid !== exceptSid);
 
-    for (const sid of sessionsToKill) this.sessionCache.delete(sid);
+    for (const sid of sessionsToKill) {
+      this.sessionCache.delete(sid);
+      this.disconnectSession(sid);
+    }
 
     await Promise.all([
       ...sessionsToKill.map((sid) =>

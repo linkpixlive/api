@@ -15,6 +15,8 @@ import { OverlayDonationEntity } from 'src/modules/donations/entities/overlay-do
 import { DonationHistoryEntity } from 'src/modules/donations/entities/donation-history.entity';
 import { OverlayService } from 'src/modules/widgets/overlay.service';
 
+const sessionRoom = (sid: string) => `session:${sid}`;
+
 @Injectable()
 @WebSocketGateway({
   cors: { origin: '*' },
@@ -25,6 +27,7 @@ export class DashboardGateway implements OnGatewayConnection {
   server: Server;
 
   constructor(
+    @Inject(forwardRef(() => AuthService))
     private readonly authService: AuthService,
     @Inject(forwardRef(() => OverlayService))
     private readonly overlayService: OverlayService,
@@ -47,7 +50,13 @@ export class DashboardGateway implements OnGatewayConnection {
 
     client['userId'] = session.user.id;
     await client.join(session.user.id);
+    await client.join(sessionRoom(session.sid));
     await this.overlayService.emitDashboardState(session.user.id);
+  }
+
+  disconnectSession(sid: string) {
+    if (!this.server) return;
+    this.server.in(sessionRoom(sid)).disconnectSockets(true);
   }
 
   emitQueueSync(userId: string, queue: OverlayDonationEntity[]) {

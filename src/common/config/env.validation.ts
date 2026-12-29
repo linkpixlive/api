@@ -52,6 +52,13 @@ export class EnvironmentVariables {
   @IsString()
   CORS_ORIGIN?: string;
 
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(10)
+  TRUST_PROXY_HOPS?: number;
+
   @IsString()
   @IsNotEmpty()
   RESEND_API_KEY: string;
