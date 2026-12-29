@@ -78,6 +78,20 @@ describe('DonationsRepository — processDonation', () => {
     expect(walletsRepository.creditDonation).not.toHaveBeenCalled();
   });
 
+  it('não sobrescreve voiceUrl existente quando voiceUri é null', async () => {
+    tx.donation.updateMany.mockResolvedValue({ count: 1 });
+    const row = donation();
+    tx.donation.findUniqueOrThrow.mockResolvedValue(row);
+
+    await repository.processDonation({ donationId: 'don-1', voiceUri: null });
+
+    const updateCall = tx.donation.updateMany.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(updateCall.data).not.toHaveProperty('voiceUrl');
+    expect(updateCall.data).toMatchObject({ status: 'paid' });
+  });
+
   it('guarda aceita doação expired para re-processamento (webhook atrasado)', async () => {
     tx.donation.updateMany.mockResolvedValue({ count: 1 });
     const row = donation();

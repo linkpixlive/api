@@ -20,10 +20,23 @@
 1. Carrega doação — aceita `pending` ou `expired`; inexistente falha; já `paid`/`displayed` loga e **conclui com sucesso** (idempotência de retry).
 2. `gateway.getPixStatus` — exige `PAID` e valor igual (compara com `Decimal`).
 3. Carrega user + donationSettings + widget overlay ativo (`UsersRepository.findByIdWithConfig`) — overlay é **opcional**: streamer sem widget ativo segue o pipeline (o TTS usa `speakNameAmount: true` como padrão).
-4. TTS (best-effort): usa `donation.message` (texto final, já moderado na submissão) com prefixo opcional `"<nome> mandou R$<valor>: "` (se `speakNameAmount` do widget); voz do `voiceId` da doação roteada por `voice.provider` (`SpeechService`: `google` → Google/MP3, demais → Gradium/WAV; texto vazio pula o TTS). Falha de TTS/upload gera `warn` e credita **sem áudio** (`voiceUrl` null) — pagamento confirmado nunca fica sem crédito por falha de áudio.
-5. Upload R2 com chave `tts/<username>-<donationId>.wav` — no DB vai só a chave; URL = `BUCKET_URL/<key>` montada em runtime.
+4. TTS (best-effort): **pulado** quando `messageType === 'audio'` e `voiceUrl` já está preenchido (voz gravada na submissão) — o áudio gravado é preservado como está, sem prefixo de nome/valor. Caso contrário usa `donation.message` (texto final, já moderado na submissão) com prefixo opcional `"<nome> mandou R$<valor>: "` (se `speakNameAmount` do widget); voz do `voiceId` da doação roteada por `voice.provider` (`SpeechService`: `google` → Google/MP3, demais → Gradium/WAV; texto vazio pula o TTS). Falha de TTS/upload gera `warn` e credita **sem áudio** (`voiceUrl` null) — pagamento confirmado nunca fica sem crédito por falha de áudio.
+5. Upload R2 com chave `tts/<username>-<donationId>.wav` — no DB vai só a chave; URL = `BUCKET_URL/<key>` montada em runtime. `processDonation` nunca sobrescreve `voiceUrl` existente com null.
 6. `DonationsRepository.processDonation` (tx: `paid` + crédito no ledger — a mensagem já nasce preenchida na criação).
 7. Dashboard gateway emite `donation:created`; `OverlayService.handleNewDonation` enfileira o alerta — sem widget configurado ou com overlay offline, a doação segue paga/creditada e a etapa é apenas pulada.
+
+## Doação com voz gravada (`POST /donations/donation/voice`)
+
+Fluxo público multipart (`audio` = WAV PCM mono 16 kHz 16 bits, limite 2 MiB; `name?`, `amount`, `username`) executado **antes de gerar o Pix** (`DonationsService.voiceDonation`):
+
+1. Valida usuário/configurações, `voiceRecordingEnabled`, áudio (header/duração via `parseVoiceWav`), duração ≤ `maxVoiceDuration` e valor ≥ `minAudioAmount`.
+2. `AiContract.transcribeAudio(audio, 'audio/wav')` (Gemini, timeout curto). Falha ou transcrição vazia → `null` (não bloqueia).
+3. Modera nome + transcrição (`transcript ?? ''`); bloqueio não sobe áudio nem cria Pix.
+4. Mensagem final = transcrição sanitizada ou fallback `"Mensagem de voz"`.
+5. Upload R2 em `tts/<username>-<id>.wav` com `id` pré-gerado (`randomUUID`); falha → 503 sem Pix.
+6. `generatePix` e criação da doação com `messageType = 'audio'`, `voiceId = null` e `voiceUrl` já preenchido. O processor pula o TTS (item 4 do pipeline) e só credita/exibe.
+
+Privacidade: `GET /donations/donation/:id` só devolve `message` quando o status é `paid`/`displayed`; antes disso a transcrição não é exposta ao doador. Sem limpeza manual de áudios não pagos — o lifecycle de 30 dias do R2 remove `tts/` junto com os TTS.
 
 ## Moderação de mensagens (submissão da doação)
 

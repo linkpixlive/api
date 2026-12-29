@@ -1,7 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   MAX_DONATION_AMOUNT,
+  MAX_VOICE_DURATION_SECONDS,
   MIN_DONATION_AMOUNT,
+  MIN_VOICE_DURATION_SECONDS,
 } from 'src/common/constants/donation.constants';
 import { IsMoney } from 'src/common/decorators/is-money.decorator';
 import {
@@ -56,6 +58,29 @@ export class UpdateDonationSettingsDto {
     message: `O valor mínimo de texto deve ser no máximo ${MAX_DONATION_AMOUNT}`,
   })
   minTextAmount?: number;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Se doadores podem enviar mensagem de voz gravada',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'Gravar voz deve ser um valor booleano' })
+  voiceRecordingEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    example: 60,
+    minimum: MIN_VOICE_DURATION_SECONDS,
+    maximum: MAX_VOICE_DURATION_SECONDS,
+  })
+  @IsOptional()
+  @IsInt({ message: 'A duração máxima da gravação deve ser um número inteiro' })
+  @Min(MIN_VOICE_DURATION_SECONDS, {
+    message: `A duração máxima da gravação é ${MIN_VOICE_DURATION_SECONDS} segundos`,
+  })
+  @Max(MAX_VOICE_DURATION_SECONDS, {
+    message: `A duração máxima da gravação deve ser no máximo ${MAX_VOICE_DURATION_SECONDS} segundos`,
+  })
+  maxVoiceDuration?: number;
 
   @ApiPropertyOptional({
     example: false,

@@ -9,20 +9,28 @@ import {
   Query,
   Res,
   StreamableFile,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
   ApiOperation,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
+import { MAX_VOICE_AUDIO_BYTES } from 'src/common/constants/donation.constants';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { Public } from 'src/common/decorators/isPublic';
+import type { UploadedFile as UploadedAudioFile } from 'src/common/interfaces/uploaded-file.interface';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user';
 import { DonationsService } from './donations.service';
 import { DonationDto } from './dto/donation.dto';
+import { VoiceDonationDto } from './dto/voice-donation.dto';
 import { GetHistoryQueryDto } from './dto/get-history-query.dto';
 import { DonationStatusEntity } from './entities/donation-status.entity';
 import { DonationEntity } from './entities/donation.entity';
@@ -82,6 +90,50 @@ export class DonationsController {
   })
   donation(@Body() donationDto: DonationDto, @Ip() ip: string) {
     return this.donationsService.donation(donationDto, ip);
+  }
+
+  @Post('donation/voice')
+  @Public()
+  @ApiOperation({ summary: 'Criar uma nova doação com voz gravada' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ type: VoiceDonationDto })
+  @ApiResponse({
+    status: 201,
+    type: DonationEntity,
+    description: 'Doação criada, retorna código Pix e informações da doação.',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Dados ou áudio inválidos',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Usuário não encontrado ou indisponível',
+  })
+  @ApiResponse({
+    status: 413,
+    description: 'Áudio maior que 2 MiB',
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Muitas requisições (Limite de taxa).',
+  })
+  @ApiResponse({
+    status: 503,
+    description: 'Falha ao armazenar o áudio',
+  })
+  @Throttle({
+    default: { limit: 15, ttl: 3600000 },
+  })
+  @UseInterceptors(
+    FileInterceptor('audio', { limits: { fileSize: MAX_VOICE_AUDIO_BYTES } }),
+  )
+  voiceDonation(
+    @Body() voiceDonationDto: VoiceDonationDto,
+    @UploadedFile() audio: UploadedAudioFile | undefined,
+    @Ip() ip: string,
+  ) {
+    return this.donationsService.voiceDonation(voiceDonationDto, audio, ip);
   }
 
   @Get('donation/:id')

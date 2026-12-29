@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
@@ -12,14 +13,21 @@ import {
   PaymentMethod,
 } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/client';
+import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
-import { MAX_DONATION_AMOUNT } from 'src/common/constants/donation.constants';
+import {
+  MAX_DONATION_AMOUNT,
+  MAX_VOICE_AUDIO_BYTES,
+  VOICE_FALLBACK_MESSAGE,
+} from 'src/common/constants/donation.constants';
 import { PaginatedResponseDto } from 'src/common/dto/paginated-response.dto';
+import type { UploadedFile } from 'src/common/interfaces/uploaded-file.interface';
 import { TransactionStatus } from 'src/common/interfaces/transaction-status.type';
 import { findBlockedCustomWord } from 'src/common/utils/custom-rules.util';
 import { isOlderThanRetention } from 'src/common/utils/history-retention.util';
 import { sanitizeSpamText } from 'src/common/utils/spam-sanitizer.util';
 import { getStorageUrl } from 'src/common/utils/storageUrl.util';
+import { parseVoiceWav } from 'src/common/utils/wav.util';
 import { AiContract } from 'src/infra/ai/contract/ai.contract';
 import { DonationsRepository } from 'src/infra/db/repositories/donations.repositories';
 import { GetDonationHistoryParams } from 'src/infra/db/repositories/dto/donations.dto';
@@ -32,6 +40,7 @@ import { OverlayOnlineTracker } from 'src/modules/widgets/overlay-online.tracker
 import type { StoredObject } from 'src/infra/storage/contract/storage.contract';
 import { DonationDto } from './dto/donation.dto';
 import { GetHistoryQueryDto } from './dto/get-history-query.dto';
+import { VoiceDonationDto } from './dto/voice-donation.dto';
 import { DonationHistoryEntity } from './entities/donation-history.entity';
 import { DonationStatusEntity } from './entities/donation-status.entity';
 import { DonationEntity } from './entities/donation.entity';
@@ -87,6 +96,8 @@ export class DonationsService {
       minTextAmount: Number(settings.minTextAmount),
       maxDonationAmount: MAX_DONATION_AMOUNT,
       maxLength: Math.min(settings.maxLength, 250),
+      voiceRecordingEnabled: settings.voiceRecordingEnabled,
+      maxVoiceDuration: settings.maxVoiceDuration,
     };
 
     return new PublicUserEntity(data);
@@ -176,6 +187,126 @@ export class DonationsService {
     return new DonationEntity(donation);
   }
 
+  async voiceDonation(
+    voiceDonationDto: VoiceDonationDto,
+    audio: UploadedFile | undefined,
+    ip: string,
+  ): Promise<DonationEntity> {
+    const { name: providedName, amount, username } = voiceDonationDto;
+    const name = providedName?.trim() ?? '';
+
+    const user = await this.usersRepository.findByUsernameWithConfig(username);
+
+    if (!user?.active || !user.verifiedEmail) {
+      throw new NotFoundException('Usuário não encontrado');
+    }
+
+    const settings = user.donationSettings;
+
+    if (!settings) {
+      throw new BadRequestException('Configurações de doação não encontradas');
+    }
+
+    if (!settings.voiceRecordingEnabled) {
+      throw new BadRequestException(
+        'Gravação de voz desativada para este streamer',
+      );
+    }
+
+    if (!audio?.buffer?.length) {
+      throw new BadRequestException('Áudio da mensagem de voz é obrigatório');
+    }
+
+    if (audio.buffer.length > MAX_VOICE_AUDIO_BYTES) {
+      throw new BadRequestException(
+        'Áudio da mensagem de voz excede o tamanho máximo de 2 MB',
+      );
+    }
+
+    let durationSeconds: number;
+    try {
+      durationSeconds = parseVoiceWav(audio.buffer).durationSeconds;
+    } catch {
+      throw new BadRequestException(
+        'Áudio inválido. Envie um WAV mono de 16 kHz e 16 bits.',
+      );
+    }
+
+    if (durationSeconds > settings.maxVoiceDuration) {
+      throw new BadRequestException(
+        `A gravação de voz deve ter no máximo ${settings.maxVoiceDuration} segundos`,
+      );
+    }
+
+    const amountDecimal = new Decimal(amount);
+
+    if (amountDecimal.lt(settings.minAudioAmount)) {
+      throw new BadRequestException(
+        `Valor mínimo de doação é R$${Number(settings.minAudioAmount)}`,
+      );
+    }
+
+    const transcription = await this.ai.transcribeAudio(
+      audio.buffer,
+      'audio/wav',
+    );
+    const transcript = transcription?.trim() ? transcription.trim() : null;
+
+    const moderated = await this.applyModeration(
+      user.username,
+      settings,
+      name,
+      transcript ?? '',
+    );
+
+    const message = moderated.message.trim()
+      ? moderated.message
+      : VOICE_FALLBACK_MESSAGE;
+
+    const id = randomUUID();
+    const voiceKey = `tts/${user.username}-${id}.wav`;
+
+    try {
+      await this.storage.upload(audio.buffer, voiceKey, 'audio/wav');
+    } catch (error) {
+      this.logger.error(
+        `Falha ao armazenar áudio da doação de voz de ${username}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new ServiceUnavailableException(
+        'Não foi possível salvar o áudio da doação. Tente novamente.',
+      );
+    }
+
+    const transaction = await this.gateway.generatePix({
+      amount: amountDecimal,
+    });
+
+    if (!transaction) {
+      throw new BadRequestException(
+        'Não foi possível criar a doação, tente novamente.',
+      );
+    }
+
+    const donation = await this.donationsRepository.create({
+      id,
+      name: moderated.name,
+      message,
+      amount: amountDecimal,
+      voiceId: null,
+      voiceUrl: voiceKey,
+      userId: user.id,
+      pix: transaction.pix,
+      status: DonationStatus.pending,
+      transactionId: transaction.transactionId,
+      paymentMethod: PaymentMethod.pix,
+      expiredAt: transaction.expiredAt,
+      messageType: 'audio',
+      ip,
+    });
+
+    return new DonationEntity(donation);
+  }
+
   async getDonation(id: string): Promise<DonationStatusEntity> {
     const donation = await this.donationsRepository.findByIdWithUser(id);
 
@@ -183,7 +314,10 @@ export class DonationsService {
       throw new NotFoundException('Doação não encontrada');
     }
 
-    const message = donation.message;
+    const canRevealMessage =
+      donation.status === DonationStatus.paid ||
+      donation.status === DonationStatus.displayed;
+    const message = canRevealMessage ? donation.message : null;
 
     return new DonationStatusEntity({
       id: donation.id,

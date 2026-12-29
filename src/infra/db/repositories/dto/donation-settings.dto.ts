@@ -4,6 +4,8 @@ export interface UpdateDonationSettingsParams {
   maxLength?: number;
   minAudioAmount?: Decimal;
   minTextAmount?: Decimal;
+  voiceRecordingEnabled?: boolean;
+  maxVoiceDuration?: number;
   aiModeration?: boolean;
   filterProfanity?: boolean;
   filterSpam?: boolean;
