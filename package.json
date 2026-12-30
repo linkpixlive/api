@@ -63,7 +63,7 @@
     "ioredis": "^5.10.0",
     "nest-winston": "^2.0.0",
     "otplib": "^13.4.1",
-    "pg": "^8.19.0",
+    "pg": "^8.23.1",
     "prisma": "^7.4.1",
     "reflect-metadata": "^0.2.2",
     "resend": "^6.9.3",
